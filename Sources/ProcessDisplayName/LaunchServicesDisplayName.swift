@@ -26,17 +26,25 @@ enum LaunchServicesDisplayName {
     private static let launchServicesSessionID: Int32 = -2
     private static let threadNameUTF8ByteLimit = 63
 
-    static func set(_ displayName: String) -> Bool {
+    /// Attempts to update the current process's display name and registration role.
+    static func set(
+        _ displayName: String,
+        registrationRole: ProcessDisplayName.RegistrationRole
+    ) -> Bool {
         guard let applicationServices = ApplicationServicesLibrary(path: applicationServicesPath) else {
             return false
         }
 
         return withExtendedLifetime(applicationServices) {
-            setDisplayName(displayName)
+            setDisplayName(displayName, registrationRole: registrationRole)
         }
     }
 
-    private static func setDisplayName(_ displayName: String) -> Bool {
+    /// Applies the requested name and registration role through Launch Services.
+    private static func setDisplayName(
+        _ displayName: String,
+        registrationRole: ProcessDisplayName.RegistrationRole
+    ) -> Bool {
         guard
             let launchServicesBundle = CFBundleGetBundleWithIdentifier(
                 makeCFString(launchServicesBundleIdentifier)
@@ -62,11 +70,18 @@ enum LaunchServicesDisplayName {
             return false
         }
 
+        guard
+            let bundleInformation = CFBundleGetInfoDictionary(CFBundleGetMainBundle()),
+            let registrationInformation = registrationInformation(
+                from: bundleInformation,
+                applying: registrationRole
+            )
+        else {
+            return false
+        }
+
         setConnectionStatus(0, nil)
-        _ = applicationCheckIn(
-            launchServicesSessionID,
-            CFBundleGetInfoDictionary(CFBundleGetMainBundle())
-        )
+        _ = applicationCheckIn(launchServicesSessionID, registrationInformation)
 
         guard let currentApplicationASN = getCurrentApplicationASN() else {
             return false
@@ -86,6 +101,60 @@ enum LaunchServicesDisplayName {
         }
 
         return success
+    }
+
+    /// Returns bundle information with the requested Launch Services role applied.
+    static func registrationInformation(
+        from bundleInformation: CFDictionary,
+        applying registrationRole: ProcessDisplayName.RegistrationRole
+    ) -> CFDictionary? {
+        switch registrationRole {
+        case .unchanged:
+            return bundleInformation
+        case .uiElement:
+            return registrationInformation(
+                bySetting: "LSUIElement",
+                andRemoving: "LSBackgroundOnly",
+                from: bundleInformation
+            )
+        case .backgroundOnly:
+            return registrationInformation(
+                bySetting: "LSBackgroundOnly",
+                andRemoving: "LSUIElement",
+                from: bundleInformation
+            )
+        }
+    }
+
+    /// Copies bundle information, enables one Boolean key, and removes a conflicting key.
+    private static func registrationInformation(
+        bySetting enabledKey: String,
+        andRemoving disabledKey: String,
+        from bundleInformation: CFDictionary
+    ) -> CFDictionary? {
+        guard let registrationInformation = CFDictionaryCreateMutableCopy(
+            kCFAllocatorDefault,
+            0,
+            bundleInformation
+        ) else {
+            return nil
+        }
+
+        let enabledKey = makeCFString(enabledKey)
+        let disabledKey = makeCFString(disabledKey)
+        withExtendedLifetime((enabledKey, disabledKey)) {
+            CFDictionarySetValue(
+                registrationInformation,
+                Unmanaged.passUnretained(enabledKey).toOpaque(),
+                Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()
+            )
+            CFDictionaryRemoveValue(
+                registrationInformation,
+                Unmanaged.passUnretained(disabledKey).toOpaque()
+            )
+        }
+
+        return registrationInformation
     }
 
     private static func function<Function>(named name: String, in bundle: CFBundle) -> Function? {

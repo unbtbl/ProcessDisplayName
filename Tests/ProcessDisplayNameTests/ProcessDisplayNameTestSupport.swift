@@ -24,6 +24,26 @@ enum ProcessDisplayNameTestSupport {
         return lastDisplayName
     }
 
+    /// Waits for AppKit to report the expected activation policy for the test process.
+    static func runningApplicationActivationPolicy(
+        eventuallyMatching expectedPolicy: NSApplication.ActivationPolicy
+    ) async throws -> NSApplication.ActivationPolicy? {
+        var lastPolicy: NSApplication.ActivationPolicy?
+
+        for _ in 0..<20 {
+            let application = NSRunningApplication(processIdentifier: getpid())
+            lastPolicy = application?.activationPolicy
+
+            if lastPolicy == expectedPolicy {
+                return lastPolicy
+            }
+
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        return lastPolicy
+    }
+
     static func currentThreadNameFromPthread() -> String {
         var buffer = [CChar](repeating: 0, count: 64)
         let result = pthread_getname_np(pthread_self(), &buffer, buffer.count)
